@@ -60,7 +60,7 @@ def routeSchedule(request):
             task.name = form.name.data
             task.code = form.code.data
             task.crontab = form.crontab.data
-            task.runtime = convert_utc_to_local(form.runtime.data)
+            task.runtime = convert_local_to_utc(form.runtime.data)
             task.active = form.active.data if hasattr(form, 'active') else True
         else:
             task = Task(name=form.name.data, code=form.code.data, crontab=form.crontab.data)
@@ -73,8 +73,8 @@ def routeSchedule(request):
                 task.runtime = get_now_to_utc()
                 task.expire = get_now_to_utc() + datetime.timedelta(1800)
             else:
-                task.runtime = convert_utc_to_local(form.runtime.data)
-                task.expire = convert_utc_to_local(form.runtime.data + datetime.timedelta(1800))
+                task.runtime = convert_local_to_utc(form.runtime.data)
+                task.expire = convert_local_to_utc(form.runtime.data + datetime.timedelta(1800))
         else:
             dt = nextStartCronJob(task.crontab)
             utc_dt = convert_local_to_utc(dt)
