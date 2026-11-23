@@ -154,6 +154,14 @@
   background: var(--bs-body-bg, #fff);
 }
 
+.property-history-chart-loading.d-none {
+  display: none !important;
+}
+
+.property-history-chart-loading--error .spinner-border {
+  display: none;
+}
+
 .property-history-chart-frame {
   display: block;
   width: 100%;

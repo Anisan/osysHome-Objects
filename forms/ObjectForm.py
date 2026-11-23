@@ -370,12 +370,16 @@ def routeObject(request, config):
 
     else:
         form = ObjectForm()
-    # choices до data; SelectField сравнивает строки (как parent_id в ClassForm)
+    # choices до data; SelectField сравнивает строки.
+    # Не затирать class_id из POST значением из БД — иначе смена класса не сохраняется.
     form.class_id.choices = choices
-    if not id and class_id:
-        form.class_id.data = str(class_id)
-    elif id and class_id is not None:
-        form.class_id.data = str(class_id)
+    if not form.is_submitted():
+        if not id and class_id:
+            form.class_id.data = str(class_id)
+        elif id and class_id is not None:
+            form.class_id.data = str(class_id)
+    elif form.class_id.data is not None and form.class_id.data != '':
+        form.class_id.data = str(form.class_id.data)
     old_name = ""
     if id:
         old_name = item.name
@@ -416,18 +420,20 @@ def routeObject(request, config):
         objects_storage.reload_object(item.id)
 
         saved = True
+        class_id = item.class_id
         # Обновляем id для нового объекта, чтобы вкладки отображались
         if not id:
             id = item.id
             # Перезагружаем item из БД после создания
             item = Object.query.get_or_404(id)
-            # Перезагружаем properties и methods для нового объекта
-            properties, methods = _load_object_properties_and_methods(item, id, dict_classes)
             # Обновляем форму с данными созданного объекта
             form = ObjectForm(obj=item)
             form.id = item.id
             form.class_id.choices = choices
-            class_id = item.class_id
+            if form.class_id.data is not None and form.class_id.data != '':
+                form.class_id.data = str(form.class_id.data)
+        # После смены класса — актуальные properties/methods
+        properties, methods = _load_object_properties_and_methods(item, id, dict_classes)
 
         # return redirect("Objects")  # Перенаправляем на другую страницу после успешного редактирования
     class_owner = None

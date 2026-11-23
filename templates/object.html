@@ -100,7 +100,7 @@
     <li role="separator"><hr class="dropdown-divider"></li>
     <li role="none">
       <a class="dropdown-item" role="menuitem"
-         href="HistoryView?name={{ prop_name|urlencode }}&object={{ object_id }}"
+         href="{{ url_for('HistoryView.module', name=prop_name, object=object_id) }}"
          target="_blank" rel="noopener">
         <i class="fas fa-external-link-alt me-2" aria-hidden="true"></i>{{ _('Open full history') }}
       </a>
@@ -122,7 +122,7 @@
 <link rel="stylesheet" href="{{ url_for('Objects.static', filename='choices/choices.min.css') }}">
 <link rel="stylesheet" href="{{ url_for('Objects.static', filename='choices/choices-theme.css') }}">
 <link rel="stylesheet" href="{{ url_for('Objects.static', filename='css/object.css') }}?v=2">
-<link rel="stylesheet" href="{{ url_for('Objects.static', filename='css/object-property-history.css') }}?v=3">
+<link rel="stylesheet" href="{{ url_for('Objects.static', filename='css/object-property-history.css') }}?v=4">
 {% endblock %}
 
 {% block module_content %}
@@ -589,11 +589,12 @@
                                 <button
                                     class="btn btn-outline-secondary"
                                     type="button"
+                                    data-open-property-modal="{{ prop_full_name }}"
                                     {% if property.read_only %}
                                         disabled
                                         title="{{ _('Read only property') }}"
                                     {% else %}
-                                        onclick='openModal({{ prop_full_name|tojson }})'
+                                        title="{{ _('Edit') }}"
                                     {% endif %}
                                 >
                                     <i class="fas fa-edit mt-0"></i>
@@ -1515,9 +1516,14 @@
                     <div class="spinner-border text-primary" role="status">
                         <span class="visually-hidden">{{ _('Loading history') }}</span>
                     </div>
-                    <span class="text-muted mt-2">{{ _('Loading history') }}</span>
+                    <span class="text-muted mt-2" id="propertyHistoryChartLoadingText">{{ _('Loading history') }}</span>
+                    <a class="btn btn-sm btn-outline-primary mt-3 d-none" id="propertyHistoryChartLoadingFallback" href="#" target="_blank" rel="noopener">
+                        <i class="fas fa-external-link-alt me-1" aria-hidden="true"></i>{{ _('Open full history') }}
+                    </a>
                 </div>
-                <iframe id="propertyHistoryChartFrame" title="{{ _('Graph') }}" class="property-history-chart-frame d-none" loading="lazy"></iframe>
+                {# Без loading=lazy и без d-none на время загрузки: на ARM/Chromium lazy+display:none
+                   часто не стартует навигацию iframe → спиннер крутится вечно. #}
+                <iframe id="propertyHistoryChartFrame" title="{{ _('Graph') }}" class="property-history-chart-frame"></iframe>
             </div>
         </div>
     </div>
@@ -2907,6 +2913,8 @@
     var currentUseListChoices = false
     var listChoicesInstance = null
     var enumChoicesInstance = null
+    // Токен сессии редактирования: отсекает устаревшие async-ответы (options/info)
+    var propertyEditSession = 0
 
     function destroyChoicesInstances() {
         if (listChoicesInstance) {
@@ -3314,8 +3322,13 @@
             if (hintEl) {
                 hintEl.textContent = '{{ _("Loading options")}}...';
             }
+            var optionsSession = propertyEditSession;
             loadPropertyOptions(params)
                 .then(function(options) {
+                    // Модалку уже закрыли / открыли другое свойство — игнорируем ответ
+                    if (optionsSession !== propertyEditSession) {
+                        return;
+                    }
                     if (nameProperty) {
                         setOptionsLabelsCache(nameProperty, options);
                     }
@@ -3337,6 +3350,9 @@
                     setEditorValue(value);
                 })
                 .catch(function(err) {
+                    if (optionsSession !== propertyEditSession) {
+                        return;
+                    }
                     console.error('Error loading options:', err);
                     if (hintEl) {
                         hintEl.textContent = '{{ _("Failed to load options")}}';
@@ -3597,21 +3613,54 @@
         });
     }
     
-    // Функция для открытия модального окна
+    // Убрать «залипший» backdrop, из‑за которого клики по странице перестают работать
+    function clearOrphanedModalBackdrops() {
+        if (document.querySelector('.modal.show')) {
+            return;
+        }
+        document.querySelectorAll('.modal-backdrop').forEach(function(backdrop) {
+            backdrop.remove();
+        });
+        document.body.classList.remove('modal-open');
+        document.body.style.removeProperty('overflow');
+        document.body.style.removeProperty('padding-right');
+    }
+
+    // Модалка должна жить в <body>, иначе stacking context / portal даёт нестабильный show
+    function ensurePropertyEditModalOnBody() {
+        var modalEl = document.getElementById('myModal');
+        if (modalEl && modalEl.parentElement !== document.body) {
+            document.body.appendChild(modalEl);
+        }
+        return modalEl;
+    }
+
+    // Функция для открытия модального окна (экспорт на window — для inline/делегированных кликов)
     function openModal(name) {
+        if (!name) {
+            return;
+        }
+        var session = ++propertyEditSession;
         nameProperty = name;
         hideAllEditors();
-        
+        clearOrphanedModalBackdrops();
+
         // Показать загрузку
         var modalTitle = document.getElementById('modalTitle');
         if (modalTitle) {
             modalTitle.textContent = '{{ _("Loading")}}...';
         }
-        var modalEl = document.getElementById('myModal');
+        var modalEl = ensurePropertyEditModalOnBody();
         if (modalEl && typeof bootstrap !== 'undefined') {
-            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            try {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            } catch (err) {
+                console.error('Не удалось открыть модалку свойства:', err);
+                clearOrphanedModalBackdrops();
+                return;
+            }
         }
-        
+
         // Получить текущее значение (сырое, не отображаемый format/enum)
         var element = document.getElementById("prop:" + name);
         var currentValue = '';
@@ -3625,16 +3674,21 @@
                 }
             }
         }
-        
+
         // Получить информацию о свойстве через API
         fetch('/api/property/info/' + encodeURIComponent(name), {
             method: 'GET',
+            credentials: 'same-origin',
             headers: {
+                'Accept': 'application/json',
                 'Content-Type': 'application/json'
             }
         })
-        .then(response => response.json())
-        .then(data => {
+        .then(function(response) { return response.json(); })
+        .then(function(data) {
+            if (session !== propertyEditSession) {
+                return;
+            }
             if (data.success) {
                 var propInfo = data.result;
 
@@ -3670,7 +3724,7 @@
 
                     modalTitle.innerHTML = iconHtml + '{{ _("Edit property")}}: ' + propInfo.name;
                 }
-                
+
                 // Показать описание если есть
                 var descDiv = document.getElementById('propertyDescription');
                 if (descDiv) {
@@ -3681,7 +3735,7 @@
                         descDiv.style.display = 'none';
                     }
                 }
-                
+
                 // Получить параметры из propInfo
                 var params = {};
                 try {
@@ -3696,12 +3750,15 @@
                     console.error('Error parsing params:', e);
                     params = {};
                 }
-                
+
                 // Настроить редактор
                 setupEditor(propInfo.type, params, currentValue);
-                
+
                 // Установить фокус на активный редактор
                 setTimeout(function() {
+                    if (session !== propertyEditSession) {
+                        return;
+                    }
                     var activeInput = document.querySelector('.property-editor:not([style*="display: none"]) input, .property-editor:not([style*="display: none"]) select, .property-editor:not([style*="display: none"]) textarea');
                     if (activeInput) {
                         activeInput.focus();
@@ -3715,13 +3772,33 @@
                 showError('{{ _("Error loading property info")}}: ' + data.msg);
             }
         })
-        .catch(error => {
+        .catch(function(error) {
+            if (session !== propertyEditSession) {
+                return;
+            }
             console.error('Error:', error);
             showError('{{ _("Error loading property info")}}: ' + error.message);
             // Fallback: использовать текстовое поле
             setupEditor('default', {}, currentValue);
         });
     }
+    window.openModal = openModal;
+
+    // Делегирование клика: надёжнее inline onclick (иконка внутри кнопки, portal модалок и т.п.)
+    document.addEventListener('click', function(event) {
+        var btn = event.target && event.target.closest
+            ? event.target.closest('[data-open-property-modal]')
+            : null;
+        if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
+            return;
+        }
+        var propName = btn.getAttribute('data-open-property-modal');
+        if (!propName) {
+            return;
+        }
+        event.preventDefault();
+        openModal(propName);
+    });
     
     // Обработка изменения bool чекбокса
     var valueBool = document.getElementById('value-bool');
@@ -3856,25 +3933,30 @@
         var modalTitle = document.getElementById('modalTitle');
         if (modalTitle) modalTitle.innerHTML = '{{ _("Enter new value")}}';
 
-        // Сбросить стили модального окна
-        var modalContent = document.querySelector('.modal-content');
+        // Сбросить стили только этой модалки (не первой .modal-content на странице)
+        var modalContent = document.querySelector('#myModal .modal-content');
         if (modalContent) {
             modalContent.style.borderLeft = '';
         }
-        
+
         var saveButton = document.getElementById("saveButton");
         if (saveButton) {
             saveButton.disabled = false;
             saveButton.innerHTML = '<i class="fas fa-save me-2"></i>{{ _("Save")}}';
         }
-        
+
         nameProperty = "";
         currentPropertyType = "";
         currentPropertyParams = {};
         currentUseListChoices = false;
+        propertyEditSession += 1;
         destroyChoicesInstances();
+        clearOrphanedModalBackdrops();
         });
     }
+
+    // Сразу в body — до первого открытия (избегаем гонки с modal portal)
+    ensurePropertyEditModalOnBody();
 
     $(document).ready(function () {
         // Resizable right preview column (Template/Object preview).
@@ -4515,6 +4597,8 @@
     }
 
     var propertyHistoryChartObjectId = {{ id|tojson }};
+    // Базовый URL плагина через url_for (учитывает APPLICATION_ROOT / префикс прокси)
+    var propertyHistoryViewBaseUrl = {{ url_for('HistoryView.module')|tojson }};
     var propertyHistoryChartLabels = {
         graph: {{ _('Graph')|tojson }},
         analytics: {{ _('Analytics')|tojson }},
@@ -4523,19 +4607,83 @@
         memory: {{ _('Memory')|tojson }}
     };
 
-    function setPropertyHistoryChartLoading(isLoading) {
+    var propertyHistoryChartState = {
+        pendingUrl: null,
+        loadToken: 0,
+        loadTimer: null
+    };
+
+    function ensurePropertyHistoryChartModalOnBody() {
+        var modalEl = document.getElementById('propertyHistoryChartModal');
+        if (modalEl && modalEl.parentElement !== document.body) {
+            document.body.appendChild(modalEl);
+        }
+        return modalEl;
+    }
+
+    function setPropertyHistoryChartLoading(isLoading, options) {
+        options = options || {};
         var loadingEl = document.getElementById('propertyHistoryChartLoading');
-        var frame = document.getElementById('propertyHistoryChartFrame');
+        var textEl = document.getElementById('propertyHistoryChartLoadingText');
+        var fallbackEl = document.getElementById('propertyHistoryChartLoadingFallback');
         if (loadingEl) {
             loadingEl.classList.toggle('d-none', !isLoading);
+            loadingEl.classList.toggle('property-history-chart-loading--error', !!options.error);
         }
-        if (frame) {
-            frame.classList.toggle('d-none', isLoading);
+        if (textEl) {
+            textEl.textContent = options.message
+                || (options.error ? '{{ _("Failed to load history") }}' : '{{ _("Loading history") }}');
+        }
+        if (fallbackEl) {
+            if (options.fallbackUrl) {
+                fallbackEl.href = options.fallbackUrl;
+            }
+            fallbackEl.classList.toggle('d-none', !options.fallbackUrl);
+        }
+        // iframe не прячем через d-none: оверлей спиннера уже перекрывает кадр
+    }
+
+    function clearPropertyHistoryChartLoadTimer() {
+        if (propertyHistoryChartState.loadTimer) {
+            clearTimeout(propertyHistoryChartState.loadTimer);
+            propertyHistoryChartState.loadTimer = null;
         }
     }
 
+    function startPropertyHistoryChartLoad(embedUrl, fullUrl) {
+        var frame = document.getElementById('propertyHistoryChartFrame');
+        if (!frame || !embedUrl) {
+            return;
+        }
+        var token = ++propertyHistoryChartState.loadToken;
+        clearPropertyHistoryChartLoadTimer();
+        setPropertyHistoryChartLoading(true);
+        // about:blank → целевой URL: сбрасываем предыдущую тяжёлую страницу до старта
+        if (frame.getAttribute('src') && frame.src.indexOf('about:blank') === -1) {
+            frame.src = 'about:blank';
+        }
+        // Небольшая пауза после portal/shown, чтобы ARM/Chromium успел применить layout
+        setTimeout(function() {
+            if (token !== propertyHistoryChartState.loadToken) {
+                return;
+            }
+            frame.src = embedUrl;
+            propertyHistoryChartState.loadTimer = setTimeout(function() {
+                if (token !== propertyHistoryChartState.loadToken) {
+                    return;
+                }
+                // load так и не пришёл (сеть / iframe blocked / слабое железо)
+                setPropertyHistoryChartLoading(true, {
+                    error: true,
+                    message: '{{ _("Failed to load history") }}',
+                    fallbackUrl: fullUrl
+                });
+            }, 20000);
+        }, 50);
+    }
+
     window.openPropertyHistoryChartModal = function openPropertyHistoryChartModal(options) {
-        var modalEl = document.getElementById('propertyHistoryChartModal');
+        var modalEl = ensurePropertyHistoryChartModalOnBody();
         var frame = document.getElementById('propertyHistoryChartFrame');
         var titleEl = document.getElementById('propertyHistoryChartModalLabel');
         var badgeEl = document.getElementById('propertyHistoryChartSourceBadge');
@@ -4573,7 +4721,10 @@
                 badgeEl.classList.add('bg-secondary', 'text-light');
             }
         }
-        var fullUrl = 'HistoryView?name=' + encodeURIComponent(propName) + '&object=' + encodeURIComponent(objectId);
+        // Тот же URL, что и у «Open full history» / breadcrumb HistoryView
+        var fullUrl = propertyHistoryViewBaseUrl
+            + '?name=' + encodeURIComponent(propName)
+            + '&object=' + encodeURIComponent(objectId);
         var embedUrl = fullUrl;
         if (view === 'analytics') {
             embedUrl = fullUrl + '&embed=analytics';
@@ -4587,13 +4738,13 @@
             fullLink.href = fullUrl;
             fullLink.classList.remove('d-none');
         }
+        propertyHistoryChartState.pendingUrl = { embedUrl: embedUrl, fullUrl: fullUrl };
         setPropertyHistoryChartLoading(true);
-        frame.src = embedUrl;
         bootstrap.Modal.getOrCreateInstance(modalEl).show();
     };
 
     (function initPropertyHistoryChartModal() {
-        var modalEl = document.getElementById('propertyHistoryChartModal');
+        var modalEl = ensurePropertyHistoryChartModalOnBody();
         var frame = document.getElementById('propertyHistoryChartFrame');
         if (!modalEl || !frame) {
             return;
@@ -4602,9 +4753,22 @@
             if (!frame.src || frame.src === 'about:blank' || frame.src.indexOf('about:blank') !== -1) {
                 return;
             }
+            clearPropertyHistoryChartLoadTimer();
             setPropertyHistoryChartLoading(false);
         });
+        // Грузим iframe ПОСЛЕ показа: иначе portal (show.bs.modal) переносит DOM и срывает навигацию
+        modalEl.addEventListener('shown.bs.modal', function() {
+            var pending = propertyHistoryChartState.pendingUrl;
+            if (!pending) {
+                return;
+            }
+            propertyHistoryChartState.pendingUrl = null;
+            startPropertyHistoryChartLoad(pending.embedUrl, pending.fullUrl);
+        });
         modalEl.addEventListener('hidden.bs.modal', function() {
+            propertyHistoryChartState.pendingUrl = null;
+            propertyHistoryChartState.loadToken += 1;
+            clearPropertyHistoryChartLoadTimer();
             // Очищаем iframe, чтобы остановить подписки HistoryView
             setPropertyHistoryChartLoading(true);
             frame.src = 'about:blank';
