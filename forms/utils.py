@@ -275,3 +275,48 @@ def getObjectId(id_or_name):
             return obj.id
     return None
 
+
+_SORT_MISSING = 10**9
+
+
+def sort_by_group_and_order(items):
+    """Сортировка свойств/методов для отображения.
+
+    - Порядок групп — по минимальному sort_order элементов группы (не по имени).
+    - Внутри группы — по sort_order, затем исходный индекс.
+    - advanced/hidden не выносятся отдельно, чтобы группа не разбивалась.
+    - Для заголовка группы: _group_all_advanced / _group_all_hidden
+      (скрывать заголовок только если все элементы группы advanced/hidden).
+    """
+    group_mins = {}
+    group_all_advanced = {}
+    group_all_hidden = {}
+    for item in items:
+        group = item.get('group') or ''
+        sort_order = item['sort_order'] if item.get('sort_order') is not None else _SORT_MISSING
+        if not group:
+            continue
+        if group not in group_mins or sort_order < group_mins[group]:
+            group_mins[group] = sort_order
+        if group not in group_all_advanced:
+            group_all_advanced[group] = True
+            group_all_hidden[group] = True
+        if not item.get('advanced'):
+            group_all_advanced[group] = False
+        if not item.get('hidden'):
+            group_all_hidden[group] = False
+
+    for item in items:
+        group = item.get('group') or ''
+        item['_group_all_advanced'] = bool(group and group_all_advanced.get(group))
+        item['_group_all_hidden'] = bool(group and group_all_hidden.get(group))
+
+    def sort_key(item):
+        group = item.get('group') or ''
+        sort_order = item['sort_order'] if item.get('sort_order') is not None else _SORT_MISSING
+        group_rank = group_mins[group] if group else sort_order
+        return (group_rank, group, sort_order, item.get('_idx', 0))
+
+    items.sort(key=sort_key)
+    return items
+

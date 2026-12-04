@@ -101,6 +101,9 @@
       <li class="nav-item" role="presentation">
           <a class="nav-link tab-button" id="meth-tab-display-btn" data-bs-toggle="tab" href="#meth-tab-display" role="tab" aria-controls="meth-tab-display" aria-selected="false">{{ _('Display') }}</a>
       </li>
+      <li class="nav-item" role="presentation">
+          <a class="nav-link tab-button" id="meth-tab-params-btn" data-bs-toggle="tab" href="#meth-tab-params" role="tab" aria-controls="meth-tab-params" aria-selected="false">{{ _('Parameters (JSON)') }}</a>
+      </li>
   </ul>
 
   <div class="tab-content mt-3" id="methodFormTabContent">
@@ -174,9 +177,11 @@
               </div>
           </div>
       </div>
+      <div class="tab-pane fade" id="meth-tab-params" role="tabpanel" aria-labelledby="meth-tab-params-btn" tabindex="0">
+          <p class="text-muted small mb-3">{{ _('Enter valid JSON format') }}</p>
+          {{ render_editor(form.params, 'json') }}
+      </div>
   </div>
-
-  {{ form.params(style="display: none;", id="params-json") }}
 
   <div class="mt-3 d-flex flex-wrap gap-2">
  <!-- Кнопка отправки формы -->
@@ -287,7 +292,13 @@ function toggleHiddenField() {
 async function submitForm(event) {
     event.preventDefault();
 
-    buildParamsJson();
+    if (window.ParamsJsonEditor && ParamsJsonEditor._methTabs) {
+        if (!ParamsJsonEditor._methTabs.prepareForSubmit()) {
+            return;
+        }
+    } else if (typeof buildParamsJson === 'function') {
+        buildParamsJson();
+    }
 
     // Get form elements
     const form = event.target;
@@ -408,48 +419,58 @@ async function submitForm(event) {
         submitText.textContent = '{{ _("Submit") }}';
     }
 }
-
+</script>
+<script src="{{ url_for('Objects.static', filename='js/params-json-editor.js') }}?v=2"></script>
+<script>
 // Ensure the field visibility is correct on page load if the checkbox is checked
 document.addEventListener('DOMContentLoaded', function() {
-    const paramsJsonField = document.getElementById('params-json');
     const iconField = document.getElementById('param-icon');
     const sortOrderField = document.getElementById('param-sort-order');
     const groupField = document.getElementById('param-group');
     const advancedField = document.getElementById('param-advanced');
     const hiddenField = document.getElementById('param-hidden');
+    const KNOWN_KEYS = ['icon', 'color', 'sort_order', 'group', 'advanced', 'hidden'];
 
     function buildParamsJson() {
-        const params = {};
-        if (iconField && iconField.value) params.icon = iconField.value;
+        if (ParamsJsonEditor._methTabs && ParamsJsonEditor._methTabs.isParamsTabActive()) {
+            return;
+        }
+        const patch = {};
+        if (iconField && iconField.value) patch.icon = iconField.value;
         if (window.ColorPicker) {
             const color = ColorPicker.getValue('param-color');
-            if (color) params.color = color;
+            if (color) patch.color = color;
         }
-        if (sortOrderField && sortOrderField.value) params.sort_order = parseInt(sortOrderField.value, 10);
-        if (groupField && groupField.value.trim()) params.group = groupField.value.trim();
-        if (advancedField && advancedField.checked) params.advanced = true;
-        if (hiddenField && hiddenField.checked) params.hidden = true;
-        if (paramsJsonField) {
-            paramsJsonField.value = Object.keys(params).length > 0 ? JSON.stringify(params) : '';
-        }
+        if (sortOrderField && sortOrderField.value) patch.sort_order = parseInt(sortOrderField.value, 10);
+        if (groupField && groupField.value.trim()) patch.group = groupField.value.trim();
+        if (advancedField && advancedField.checked) patch.advanced = true;
+        if (hiddenField && hiddenField.checked) patch.hidden = true;
+        const params = ParamsJsonEditor.mergeKnownKeys(KNOWN_KEYS, patch);
+        ParamsJsonEditor.writeParamsObject(params);
     }
 
     function loadParamsFromJson() {
-        if (!paramsJsonField || !paramsJsonField.value) {
+        const field = ParamsJsonEditor.getField();
+        if (!field || !field.value) {
+            if (iconField) iconField.value = '';
+            if (sortOrderField) sortOrderField.value = '';
+            if (groupField) groupField.value = '';
+            if (advancedField) advancedField.checked = false;
+            if (hiddenField) hiddenField.checked = false;
             if (window.ColorPicker) ColorPicker.clear('param-color', { silent: true });
             return;
         }
         try {
-            const params = JSON.parse(paramsJsonField.value);
-            if (iconField && params.icon) iconField.value = params.icon;
+            const params = ParamsJsonEditor.parseObject(field.value);
+            if (iconField) iconField.value = params.icon || '';
             if (window.ColorPicker) {
                 if (params.color) ColorPicker.setValue('param-color', params.color, { silent: true });
                 else ColorPicker.clear('param-color', { silent: true });
             }
-            if (sortOrderField && params.sort_order !== undefined) sortOrderField.value = params.sort_order;
-            if (groupField && params.group) groupField.value = params.group;
-            if (advancedField && params.advanced) advancedField.checked = true;
-            if (hiddenField && params.hidden) hiddenField.checked = true;
+            if (sortOrderField) sortOrderField.value = params.sort_order !== undefined ? params.sort_order : '';
+            if (groupField) groupField.value = params.group || '';
+            if (advancedField) advancedField.checked = !!params.advanced;
+            if (hiddenField) hiddenField.checked = !!params.hidden;
         } catch (e) {
             console.error('Error loading method params:', e);
             if (window.ColorPicker) ColorPicker.clear('param-color', { silent: true });
@@ -458,6 +479,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
     window.buildParamsJson = buildParamsJson;
     loadParamsFromJson();
+    ParamsJsonEditor._methTabs = ParamsJsonEditor.wireFormTabs({
+        form: document.getElementById('form'),
+        paramsTabBtnId: 'meth-tab-params-btn',
+        buildFromUi: buildParamsJson,
+        loadToUi: loadParamsFromJson,
+        invalidMessage: {{ _('Invalid JSON format')|tojson }},
+        handleSubmit: false
+    });
     if (window.IconPicker) {
         IconPicker.register('param-icon', { onChange: buildParamsJson });
     }

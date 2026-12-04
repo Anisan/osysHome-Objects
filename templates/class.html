@@ -488,7 +488,7 @@
 {% endif %}
 <div class="tab-content mt-3" id="myTabContent">
     <div class="tab-pane fade {% if tab == ''%}show active{%endif%}" id="general" role="tabpanel" aria-labelledby="general-tab">
-        <form method="POST" id="class-general-form" onsubmit="if (window.buildClassParamsJson) buildClassParamsJson();">
+        <form method="POST" id="class-general-form">
             <!-- Поля формы -->
             {{ form.hidden_tag() }}
             <ul class="nav nav-tabs" id="classFormTabs" role="tablist">
@@ -497,6 +497,9 @@
                 </li>
                 <li class="nav-item" role="presentation">
                     <a class="nav-link tab-button" id="class-tab-display-btn" data-bs-toggle="tab" href="#class-tab-display" role="tab" aria-controls="class-tab-display" aria-selected="false">{{ _('Display') }}</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link tab-button" id="class-tab-params-btn" data-bs-toggle="tab" href="#class-tab-params" role="tab" aria-controls="class-tab-params" aria-selected="false">{{ _('Parameters (JSON)') }}</a>
                 </li>
             </ul>
             <div class="tab-content mt-3" id="classFormTabContent">
@@ -541,8 +544,11 @@
                         </div>
                     </div>
                 </div>
+                <div class="tab-pane fade" id="class-tab-params" role="tabpanel" aria-labelledby="class-tab-params-btn" tabindex="0">
+                    <p class="text-muted small mb-3">{{ _('Enter valid JSON format') }}</p>
+                    {{ render_editor(form.params, 'json') }}
+                </div>
             </div>
-            <textarea name="params" id="params-json" style="display: none;">{{ params_json }}</textarea>
             <!-- Кнопка отправки формы -->
             <div class="mt-3">
                 <button type="submit" class="btn btn-primary"><i class="fas fa-check me-2"></i>{{ _('Submit')}}</button>
@@ -552,41 +558,49 @@
         {{ icon_picker_modal() }}
         {{ icon_picker_assets() }}
         {{ color_picker_assets() }}
+        <script src="{{ url_for('Objects.static', filename='js/params-json-editor.js') }}?v=2"></script>
         <script>
         document.addEventListener('DOMContentLoaded', function() {
-            const paramsJsonField = document.getElementById('params-json');
             const iconField = document.getElementById('param-icon');
             const advancedField = document.getElementById('param-advanced');
             const hiddenField = document.getElementById('param-hidden');
+            const KNOWN_KEYS = ['icon', 'color', 'advanced', 'hidden'];
+            const formEl = document.getElementById('class-general-form');
 
             function buildClassParamsJson() {
-                const params = {};
-                if (iconField && iconField.value) params.icon = iconField.value;
+                if (ParamsJsonEditor._classTabs && ParamsJsonEditor._classTabs.isParamsTabActive()) {
+                    return;
+                }
+                const patch = {};
+                if (iconField && iconField.value) patch.icon = iconField.value;
                 if (window.ColorPicker) {
                     const color = ColorPicker.getValue('param-color');
-                    if (color) params.color = color;
+                    if (color) patch.color = color;
                 }
-                if (advancedField && advancedField.checked) params.advanced = true;
-                if (hiddenField && hiddenField.checked) params.hidden = true;
-                if (paramsJsonField) {
-                    paramsJsonField.value = Object.keys(params).length > 0 ? JSON.stringify(params) : '';
-                }
+                if (advancedField && advancedField.checked) patch.advanced = true;
+                if (hiddenField && hiddenField.checked) patch.hidden = true;
+                const params = ParamsJsonEditor.mergeKnownKeys(KNOWN_KEYS, patch);
+                ParamsJsonEditor.writeParamsObject(params);
             }
 
             function loadParamsFromJson() {
-                if (!paramsJsonField || !paramsJsonField.value) {
+                const field = ParamsJsonEditor.getField();
+                if (!field || !field.value) {
+                    if (iconField) iconField.value = '';
+                    if (advancedField) advancedField.checked = false;
+                    if (hiddenField) hiddenField.checked = false;
                     if (window.ColorPicker) ColorPicker.clear('param-color', { silent: true });
                     return;
                 }
                 try {
-                    const params = JSON.parse(paramsJsonField.value);
-                    if (iconField && params.icon) iconField.value = params.icon;
+                    const params = ParamsJsonEditor.parseObject(field.value);
+                    if (iconField) iconField.value = params.icon || '';
                     if (window.ColorPicker) {
                         if (params.color) ColorPicker.setValue('param-color', params.color, { silent: true });
                         else ColorPicker.clear('param-color', { silent: true });
                     }
-                    if (advancedField && params.advanced) advancedField.checked = true;
-                    if (hiddenField && params.hidden) hiddenField.checked = true;
+                    if (advancedField) advancedField.checked = !!params.advanced;
+                    if (hiddenField) hiddenField.checked = !!params.hidden;
                 } catch (e) {
                     console.error('Error loading class params:', e);
                     if (window.ColorPicker) ColorPicker.clear('param-color', { silent: true });
@@ -595,6 +609,13 @@
 
             window.buildClassParamsJson = buildClassParamsJson;
             loadParamsFromJson();
+            ParamsJsonEditor._classTabs = ParamsJsonEditor.wireFormTabs({
+                form: formEl,
+                paramsTabBtnId: 'class-tab-params-btn',
+                buildFromUi: buildClassParamsJson,
+                loadToUi: loadParamsFromJson,
+                invalidMessage: {{ _('Invalid JSON format')|tojson }}
+            });
             if (window.IconPicker) {
                 IconPicker.register('param-icon', { onChange: buildClassParamsJson });
             }
@@ -638,7 +659,7 @@
                     {% set is_advanced = property.params.get('advanced') or property.advanced %}
                     {% set is_hidden = property.params.get('hidden') or property.hidden %}
                     {% if prop_group and prop_group != ns_class_props.prev_group %}
-                    <tr class="property-group-header{% if is_advanced %} property-row-advanced{% endif %}{% if is_hidden %} property-row-hidden{% endif %}">
+                    <tr class="property-group-header{% if property._group_all_advanced %} property-row-advanced{% endif %}{% if property._group_all_hidden %} property-row-hidden{% endif %}">
                         <td colspan="{{ ns_class_props.col_count }}" class="fw-semibold py-1">
                             <i class="fas fa-folder me-1" aria-hidden="true"></i>{{ prop_group }}
                         </td>
@@ -742,7 +763,7 @@
                     {% set is_advanced = property.params.get('advanced') or property.advanced %}
                     {% set is_hidden = property.params.get('hidden') or property.hidden %}
                     {% if prop_group and prop_group != ns_class_props.prev_group %}
-                    <tr class="property-group-header{% if is_advanced %} property-row-advanced{% endif %}{% if is_hidden %} property-row-hidden{% endif %}">
+                    <tr class="property-group-header{% if property._group_all_advanced %} property-row-advanced{% endif %}{% if property._group_all_hidden %} property-row-hidden{% endif %}">
                         <td colspan="{{ ns_class_props.col_count }}" class="fw-semibold py-1">
                             <i class="fas fa-folder me-1" aria-hidden="true"></i>{{ prop_group }}
                         </td>
@@ -845,7 +866,7 @@
                     {% set is_advanced = method.params.get('advanced') or method.advanced %}
                     {% set is_hidden = method.params.get('hidden') or method.hidden %}
                     {% if method_group and method_group != ns_class_methods.prev_group %}
-                    <tr class="property-group-header{% if is_advanced %} property-row-advanced{% endif %}{% if is_hidden %} property-row-hidden{% endif %}">
+                    <tr class="property-group-header{% if method._group_all_advanced %} property-row-advanced{% endif %}{% if method._group_all_hidden %} property-row-hidden{% endif %}">
                         <td colspan="{{ ns_class_methods.col_count }}" class="fw-semibold py-1 text-start">
                             <i class="fas fa-folder me-1" aria-hidden="true"></i>{{ method_group }}
                         </td>
@@ -947,7 +968,7 @@
                     {% set is_advanced = method.params.get('advanced') or method.advanced %}
                     {% set is_hidden = method.params.get('hidden') or method.hidden %}
                     {% if method_group and method_group != ns_class_methods.prev_group %}
-                    <tr class="property-group-header{% if is_advanced %} property-row-advanced{% endif %}{% if is_hidden %} property-row-hidden{% endif %}">
+                    <tr class="property-group-header{% if method._group_all_advanced %} property-row-advanced{% endif %}{% if method._group_all_hidden %} property-row-hidden{% endif %}">
                         <td colspan="{{ ns_class_methods.col_count }}" class="fw-semibold py-1 text-start">
                             <i class="fas fa-folder me-1" aria-hidden="true"></i>{{ method_group }}
                         </td>
@@ -1809,21 +1830,45 @@
           }
         });
       }
-      function toggleClassTableFilter(tableId, className, btnId, iconShow, labelShow, iconHide, labelHide) {
+      var FILTER_STORAGE = {
+        propsAdvanced: 'objectsShowAdvancedProperties',
+        propsHidden: 'objectsShowHiddenProperties',
+        methodsAdvanced: 'objectsShowAdvancedMethods',
+        methodsHidden: 'objectsShowHiddenMethods',
+        entitiesAdvanced: 'objectsShowAdvancedEntities',
+        entitiesHidden: 'objectsShowHiddenEntities'
+      };
+      function setClassTableFilter(tableId, className, btnId, enabled, iconShow, labelShow, iconHide, labelHide) {
         var table = document.getElementById(tableId);
         var btn = document.getElementById(btnId);
         if (!table || !btn) {
           return;
         }
-        var next = !table.classList.contains(className);
-        table.classList.toggle(className, next);
-        btn.setAttribute('aria-expanded', next ? 'true' : 'false');
-        btn.classList.toggle('active', next);
-        btn.title = next ? labelHide : labelShow;
+        table.classList.toggle(className, enabled);
+        btn.setAttribute('aria-expanded', enabled ? 'true' : 'false');
+        btn.classList.toggle('active', enabled);
+        btn.title = enabled ? labelHide : labelShow;
         var icon = btn.querySelector('i');
         if (icon) {
-          icon.className = 'fas ' + (next ? iconHide : iconShow);
+          icon.className = 'fas ' + (enabled ? iconHide : iconShow);
         }
+      }
+      function toggleClassTableFilter(tableId, className, btnId, iconShow, labelShow, iconHide, labelHide, storageKey) {
+        var table = document.getElementById(tableId);
+        if (!table) {
+          return;
+        }
+        var next = !table.classList.contains(className);
+        setClassTableFilter(tableId, className, btnId, next, iconShow, labelShow, iconHide, labelHide);
+        if (storageKey && typeof Storage !== 'undefined') {
+          localStorage.setItem(storageKey, next ? '1' : '0');
+        }
+      }
+      function restoreClassTableFilter(tableId, className, btnId, iconShow, labelShow, iconHide, labelHide, storageKey) {
+        if (typeof Storage === 'undefined' || localStorage.getItem(storageKey) !== '1') {
+          return;
+        }
+        setClassTableFilter(tableId, className, btnId, true, iconShow, labelShow, iconHide, labelHide);
       }
       function syncClassPropertiesFilterActionsVisibility(targetSelector) {
         var actions = document.getElementById('classPropertiesFilterActions');
@@ -1865,7 +1910,7 @@
         }
         actions.classList.toggle('d-none', !onEntities);
       }
-      function toggleClassEntityFilter(className, btnId, iconShow, labelShow, iconHide, labelHide) {
+      function setClassEntityFilter(className, btnId, enabled, iconShow, labelShow, iconHide, labelHide) {
         var btn = document.getElementById(btnId);
         if (!btn) {
           return;
@@ -1874,17 +1919,81 @@
         if (!panes.length) {
           return;
         }
-        var next = !panes[0].classList.contains(className);
         panes.forEach(function(pane) {
-          pane.classList.toggle(className, next);
+          pane.classList.toggle(className, enabled);
         });
-        btn.setAttribute('aria-expanded', next ? 'true' : 'false');
-        btn.classList.toggle('active', next);
-        btn.title = next ? labelHide : labelShow;
+        btn.setAttribute('aria-expanded', enabled ? 'true' : 'false');
+        btn.classList.toggle('active', enabled);
+        btn.title = enabled ? labelHide : labelShow;
         var icon = btn.querySelector('i');
         if (icon) {
-          icon.className = 'fas ' + (next ? iconHide : iconShow);
+          icon.className = 'fas ' + (enabled ? iconHide : iconShow);
         }
+      }
+      function toggleClassEntityFilter(className, btnId, iconShow, labelShow, iconHide, labelHide, storageKey) {
+        var panes = [document.getElementById('classes'), document.getElementById('objects')].filter(Boolean);
+        if (!panes.length) {
+          return;
+        }
+        var next = !panes[0].classList.contains(className);
+        setClassEntityFilter(className, btnId, next, iconShow, labelShow, iconHide, labelHide);
+        if (storageKey && typeof Storage !== 'undefined') {
+          localStorage.setItem(storageKey, next ? '1' : '0');
+        }
+      }
+      function restoreClassEntityFilter(className, btnId, iconShow, labelShow, iconHide, labelHide, storageKey) {
+        if (typeof Storage === 'undefined' || localStorage.getItem(storageKey) !== '1') {
+          return;
+        }
+        setClassEntityFilter(className, btnId, true, iconShow, labelShow, iconHide, labelHide);
+      }
+      function restoreClassFilters() {
+        restoreClassTableFilter(
+          'classPropertiesTable',
+          'show-advanced',
+          'toggleAdvancedClassPropertiesBtn',
+          'fa-layer-group', '{{ _("Show advanced") }}',
+          'fa-layer-group', '{{ _("Hide advanced") }}',
+          FILTER_STORAGE.propsAdvanced
+        );
+        restoreClassTableFilter(
+          'classPropertiesTable',
+          'show-hidden',
+          'toggleHiddenClassPropertiesBtn',
+          'fa-eye-slash', '{{ _("Show hidden") }}',
+          'fa-eye', '{{ _("Hide hidden") }}',
+          FILTER_STORAGE.propsHidden
+        );
+        restoreClassTableFilter(
+          'classMethodsTable',
+          'show-advanced',
+          'toggleAdvancedClassMethodsBtn',
+          'fa-layer-group', '{{ _("Show advanced") }}',
+          'fa-layer-group', '{{ _("Hide advanced") }}',
+          FILTER_STORAGE.methodsAdvanced
+        );
+        restoreClassTableFilter(
+          'classMethodsTable',
+          'show-hidden',
+          'toggleHiddenClassMethodsBtn',
+          'fa-eye-slash', '{{ _("Show hidden") }}',
+          'fa-eye', '{{ _("Hide hidden") }}',
+          FILTER_STORAGE.methodsHidden
+        );
+        restoreClassEntityFilter(
+          'show-entity-advanced',
+          'toggleAdvancedClassEntitiesBtn',
+          'fa-layer-group', '{{ _("Show advanced") }}',
+          'fa-layer-group', '{{ _("Hide advanced") }}',
+          FILTER_STORAGE.entitiesAdvanced
+        );
+        restoreClassEntityFilter(
+          'show-entity-hidden',
+          'toggleHiddenClassEntitiesBtn',
+          'fa-eye-slash', '{{ _("Show hidden") }}',
+          'fa-eye', '{{ _("Hide hidden") }}',
+          FILTER_STORAGE.entitiesHidden
+        );
       }
       var advancedBtn = document.getElementById('toggleAdvancedClassPropertiesBtn');
       if (advancedBtn) {
@@ -1894,7 +2003,8 @@
             'show-advanced',
             'toggleAdvancedClassPropertiesBtn',
             'fa-layer-group', '{{ _("Show advanced") }}',
-            'fa-layer-group', '{{ _("Hide advanced") }}'
+            'fa-layer-group', '{{ _("Hide advanced") }}',
+            FILTER_STORAGE.propsAdvanced
           );
         });
       }
@@ -1906,7 +2016,8 @@
             'show-hidden',
             'toggleHiddenClassPropertiesBtn',
             'fa-eye-slash', '{{ _("Show hidden") }}',
-            'fa-eye', '{{ _("Hide hidden") }}'
+            'fa-eye', '{{ _("Hide hidden") }}',
+            FILTER_STORAGE.propsHidden
           );
         });
       }
@@ -1918,7 +2029,8 @@
             'show-advanced',
             'toggleAdvancedClassMethodsBtn',
             'fa-layer-group', '{{ _("Show advanced") }}',
-            'fa-layer-group', '{{ _("Hide advanced") }}'
+            'fa-layer-group', '{{ _("Hide advanced") }}',
+            FILTER_STORAGE.methodsAdvanced
           );
         });
       }
@@ -1930,7 +2042,8 @@
             'show-hidden',
             'toggleHiddenClassMethodsBtn',
             'fa-eye-slash', '{{ _("Show hidden") }}',
-            'fa-eye', '{{ _("Hide hidden") }}'
+            'fa-eye', '{{ _("Hide hidden") }}',
+            FILTER_STORAGE.methodsHidden
           );
         });
       }
@@ -1941,7 +2054,8 @@
             'show-entity-advanced',
             'toggleAdvancedClassEntitiesBtn',
             'fa-layer-group', '{{ _("Show advanced") }}',
-            'fa-layer-group', '{{ _("Hide advanced") }}'
+            'fa-layer-group', '{{ _("Hide advanced") }}',
+            FILTER_STORAGE.entitiesAdvanced
           );
         });
       }
@@ -1952,10 +2066,12 @@
             'show-entity-hidden',
             'toggleHiddenClassEntitiesBtn',
             'fa-eye-slash', '{{ _("Show hidden") }}',
-            'fa-eye', '{{ _("Hide hidden") }}'
+            'fa-eye', '{{ _("Hide hidden") }}',
+            FILTER_STORAGE.entitiesHidden
           );
         });
       }
+      restoreClassFilters();
       document.querySelectorAll('#configTabs [data-bs-toggle="tab"]').forEach(function(tabLink) {
         tabLink.addEventListener('shown.bs.tab', function(event) {
           var link = event.target.closest ? event.target.closest('[data-bs-toggle="tab"]') : event.target;

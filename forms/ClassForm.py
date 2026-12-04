@@ -7,7 +7,7 @@ from flask import redirect, render_template, abort
 from sqlalchemy import delete
 from app.core.models.Clasess import Class, Property, Method, Object
 from app.database import db, row2dict
-from plugins.Objects.forms.utils import getMethodsParents, getPropertiesParents, getTemplatesParents, get_class_hierarchy, get_objects_for_class_tree, no_spaces_or_dots, ValidationError, checkPermission, getClassId, normalize_call_parent
+from plugins.Objects.forms.utils import getMethodsParents, getPropertiesParents, getTemplatesParents, get_class_hierarchy, get_objects_for_class_tree, no_spaces_or_dots, ValidationError, checkPermission, getClassId, normalize_call_parent, sort_by_group_and_order
 from app.core.main.ObjectsStorage import objects_storage
 from app.core.lib.object import getObject, isObjectProtected, isClassProtected
 from app.core.lib.object_tree import invalidate_objects_tree_cache
@@ -145,23 +145,9 @@ def _load_class_properties_methods_and_objects(item, class_id, config):
         method['hidden'] = bool(params.get('hidden', False))
         method['protected'] = bool(params.get('protected', False))
 
-    # Сортировка: обычные → advanced; внутри — group, sort_order, исходный порядок
-    methods.sort(
-        key=lambda m: (
-            1 if m.get('advanced') else 0,
-            m.get('group') or '',
-            m['sort_order'] if m.get('sort_order') is not None else 10**9,
-            m.get('_idx', 0),
-        )
-    )
-    parent_methods.sort(
-        key=lambda m: (
-            1 if m.get('advanced') else 0,
-            m.get('group') or '',
-            m['sort_order'] if m.get('sort_order') is not None else 10**9,
-            m.get('_idx', 0),
-        )
-    )
+    # Сортировка: группы по min(sort_order), без разбиения advanced/hidden
+    sort_by_group_and_order(methods)
+    sort_by_group_and_order(parent_methods)
 
     # Обогащаем свойства и родительские свойства метаданными (icon, color, sort_order, validation params)
     for idx, prop in enumerate(properties):
@@ -206,23 +192,9 @@ def _load_class_properties_methods_and_objects(item, class_id, config):
         prop['protected'] = bool(params.get('protected', False))
         prop['params'] = params
 
-    # Сортировка: обычные → advanced; внутри — group, sort_order, исходный порядок
-    properties.sort(
-        key=lambda p: (
-            1 if p.get('advanced') else 0,
-            p.get('group') or '',
-            p['sort_order'] if p.get('sort_order') is not None else 10**9,
-            p.get('_idx', 0),
-        )
-    )
-    parent_properties.sort(
-        key=lambda p: (
-            1 if p.get('advanced') else 0,
-            p.get('group') or '',
-            p['sort_order'] if p.get('sort_order') is not None else 10**9,
-            p.get('_idx', 0),
-        )
-    )
+    # Сортировка: группы по min(sort_order), без разбиения advanced/hidden
+    sort_by_group_and_order(properties)
+    sort_by_group_and_order(parent_properties)
 
     query = Object.query.filter(Object.class_id == class_id)
     if current_user.role not in ['admin','root']:

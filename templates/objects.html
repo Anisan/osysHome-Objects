@@ -1456,20 +1456,57 @@ $(document).ready(function() {
   restoreSavedOpenBranches().then(function() {
     filterObjects();
   });
-  function toggleEntityFilter(className, btnId, iconShow, labelShow, iconHide, labelHide) {
+  var ENTITY_FILTER_STORAGE = {
+    advanced: 'objectsShowAdvancedEntities',
+    hidden: 'objectsShowHiddenEntities'
+  };
+  function setEntityFilter(className, btnId, enabled, iconShow, labelShow, iconHide, labelHide) {
     var page = document.getElementById('objectsPage');
     var btn = document.getElementById(btnId);
     if (!page || !btn) {
       return;
     }
-    var next = !page.classList.contains(className);
-    page.classList.toggle(className, next);
-    btn.setAttribute('aria-expanded', next ? 'true' : 'false');
-    btn.classList.toggle('active', next);
-    btn.title = next ? labelHide : labelShow;
+    page.classList.toggle(className, enabled);
+    btn.setAttribute('aria-expanded', enabled ? 'true' : 'false');
+    btn.classList.toggle('active', enabled);
+    btn.title = enabled ? labelHide : labelShow;
     var icon = btn.querySelector('i');
     if (icon) {
-      icon.className = 'fas ' + (next ? iconHide : iconShow);
+      icon.className = 'fas ' + (enabled ? iconHide : iconShow);
+    }
+  }
+  function toggleEntityFilter(className, btnId, iconShow, labelShow, iconHide, labelHide, storageKey) {
+    var page = document.getElementById('objectsPage');
+    if (!page) {
+      return;
+    }
+    var next = !page.classList.contains(className);
+    setEntityFilter(className, btnId, next, iconShow, labelShow, iconHide, labelHide);
+    if (storageKey && typeof(Storage) !== 'undefined') {
+      localStorage.setItem(storageKey, next ? '1' : '0');
+    }
+  }
+  function restoreEntityFilters() {
+    if (typeof(Storage) === 'undefined') {
+      return;
+    }
+    if (localStorage.getItem(ENTITY_FILTER_STORAGE.advanced) === '1') {
+      setEntityFilter(
+        'show-entity-advanced',
+        'toggleAdvancedEntitiesBtn',
+        true,
+        'fa-layer-group', '{{ _("Show advanced") }}',
+        'fa-layer-group', '{{ _("Hide advanced") }}'
+      );
+    }
+    if (localStorage.getItem(ENTITY_FILTER_STORAGE.hidden) === '1') {
+      setEntityFilter(
+        'show-entity-hidden',
+        'toggleHiddenEntitiesBtn',
+        true,
+        'fa-eye-slash', '{{ _("Show hidden") }}',
+        'fa-eye', '{{ _("Hide hidden") }}'
+      );
     }
   }
   $('#toggleAdvancedEntitiesBtn').on('click', function() {
@@ -1477,7 +1514,8 @@ $(document).ready(function() {
       'show-entity-advanced',
       'toggleAdvancedEntitiesBtn',
       'fa-layer-group', '{{ _("Show advanced") }}',
-      'fa-layer-group', '{{ _("Hide advanced") }}'
+      'fa-layer-group', '{{ _("Hide advanced") }}',
+      ENTITY_FILTER_STORAGE.advanced
     );
   });
   $('#toggleHiddenEntitiesBtn').on('click', function() {
@@ -1485,9 +1523,11 @@ $(document).ready(function() {
       'show-entity-hidden',
       'toggleHiddenEntitiesBtn',
       'fa-eye-slash', '{{ _("Show hidden") }}',
-      'fa-eye', '{{ _("Hide hidden") }}'
+      'fa-eye', '{{ _("Hide hidden") }}',
+      ENTITY_FILTER_STORAGE.hidden
     );
   });
+  restoreEntityFilters();
   $('#treeCompactViewButton').on('click', function() {
     var isCompact = !$('#objectsPage').hasClass('compact-view');
     $('#objectsPage').toggleClass('compact-view', isCompact);

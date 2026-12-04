@@ -1,4 +1,5 @@
 {% extends "objects_shell.html" %}
+{% from "macros/code_editor.html" import render_editor %}
 {% from "includes/objects_breadcrumb.html" import breadcrumb_property with context %}
 {% from "macros/icon_picker.html" import icon_picker_field, icon_picker_modal, icon_picker_assets %}
 {% from "macros/color_picker.html" import color_picker_field, color_picker_assets %}
@@ -65,6 +66,9 @@
         </li>
         <li class="nav-item" role="presentation">
             <a class="nav-link tab-button" id="prop-tab-validation-btn" data-bs-toggle="tab" href="#prop-tab-validation" role="tab" aria-controls="prop-tab-validation" aria-selected="false">{{ _('Validation') }}</a>
+        </li>
+        <li class="nav-item" role="presentation">
+            <a class="nav-link tab-button" id="prop-tab-params-btn" data-bs-toggle="tab" href="#prop-tab-params" role="tab" aria-controls="prop-tab-params" aria-selected="false">{{ _('Parameters (JSON)') }}</a>
         </li>
     </ul>
 
@@ -416,10 +420,13 @@
                 </div>
             </div>
         </div>
+
+        <div class="tab-pane fade" id="prop-tab-params" role="tabpanel" aria-labelledby="prop-tab-params-btn" tabindex="0">
+            <p class="text-muted small mb-3">{{ _('Enter valid JSON format') }}</p>
+            {{ render_editor(form.params, 'json') }}
+        </div>
     </div>
 
-    <!-- Hidden field for params -->
-    {{ form.params(style="display: none;", id="params-json") }}
     <div class="mt-3">
         <button type="submit" class="btn btn-primary"><i class="fas fa-check me-2"></i>{{ _('Submit')}}</button>
         {% if object %}
@@ -434,6 +441,7 @@
 {{ icon_picker_assets() }}
 {{ color_picker_assets() }}
 
+<script src="{{ url_for('Objects.static', filename='js/params-json-editor.js') }}?v=2"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const typeSelect = document.getElementById('property-type');
@@ -454,7 +462,10 @@ document.addEventListener('DOMContentLoaded', function() {
     const tabTypeEmpty = document.getElementById('tab-type-empty');
     const tabTypeHint = document.getElementById('tab-type-hint');
     const propTabTypeBtn = document.getElementById('prop-tab-type-btn');
-    const paramsJsonField = document.getElementById('params-json');
+    const paramsJsonField = ParamsJsonEditor.getField();
+    if (paramsJsonField && paramsJsonField.dataset.originalParams === undefined) {
+        paramsJsonField.dataset.originalParams = paramsJsonField.value || '';
+    }
     
     // Get individual parameter fields
     const iconField = document.getElementById('param-icon');
@@ -642,47 +653,57 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
     
+    const PROP_KNOWN_KEYS = [
+        'icon', 'color', 'sort_order', 'default_value', 'read_only', 'password', 'unit', 'format',
+        'group', 'multiline', 'url', 'qr', 'image', 'advanced', 'hidden',
+        'min', 'max', 'decimals', 'step', 'regexp', 'enum_values',
+        'options_source', 'options_class', 'options_label', 'options_object', 'options_property', 'options',
+        'allowed_values', 'rate_limit', 'depends_on',
+        'read_format', 'write_format', 'color_temp_unit', 'hue_scale', 'sat_scale', 'protected'
+    ];
+
     function buildParamsJson() {
-        const params = {};
-        
-        // Add common parameters
-        if (iconField.value) params.icon = iconField.value;
+        if (ParamsJsonEditor._propTabs && ParamsJsonEditor._propTabs.isParamsTabActive()) {
+            return;
+        }
+        const patch = {};
+
+        // Common parameters
+        if (iconField.value) patch.icon = iconField.value;
         if (window.ColorPicker) {
             const color = ColorPicker.getValue('param-color');
-            if (color) params.color = color;
+            if (color) patch.color = color;
         }
-        if (sortOrderField.value) params.sort_order = parseInt(sortOrderField.value);
-        if (defaultValueField.value) params.default_value = defaultValueField.value;
-        if (readOnlyField.checked) params.read_only = true;
-        if (passwordField && passwordField.checked) params.password = true;
-        if (unitField && unitField.value.trim()) params.unit = unitField.value.trim();
-        if (formatField && formatField.value.trim()) params.format = formatField.value.trim();
-        if (groupField && groupField.value.trim()) params.group = groupField.value.trim();
+        if (sortOrderField.value) patch.sort_order = parseInt(sortOrderField.value);
+        if (defaultValueField.value) patch.default_value = defaultValueField.value;
+        if (readOnlyField.checked) patch.read_only = true;
+        if (passwordField && passwordField.checked) patch.password = true;
+        if (unitField && unitField.value.trim()) patch.unit = unitField.value.trim();
+        if (formatField && formatField.value.trim()) patch.format = formatField.value.trim();
+        if (groupField && groupField.value.trim()) patch.group = groupField.value.trim();
         if (multilineField && multilineField.value !== '' && Number(multilineField.value) > 0) {
-            params.multiline = parseInt(multilineField.value, 10);
+            patch.multiline = parseInt(multilineField.value, 10);
         }
-        if (urlField && urlField.checked) params.url = true;
-        if (qrField && qrField.checked) params.qr = true;
-        if (imageField && imageField.checked) params.image = true;
-        if (advancedField && advancedField.checked) params.advanced = true;
-        if (hiddenField && hiddenField.checked) params.hidden = true;
-        
-        // Add type-specific parameters
+        if (urlField && urlField.checked) patch.url = true;
+        if (qrField && qrField.checked) patch.qr = true;
+        if (imageField && imageField.checked) patch.image = true;
+        if (advancedField && advancedField.checked) patch.advanced = true;
+        if (hiddenField && hiddenField.checked) patch.hidden = true;
+
         const type = typeSelect.value;
         if (type === 'int' || type === 'float') {
-            if (minField.value) params.min = parseFloat(minField.value);
-            if (maxField.value) params.max = parseFloat(maxField.value);
+            if (minField.value) patch.min = parseFloat(minField.value);
+            if (maxField.value) patch.max = parseFloat(maxField.value);
             if (type === 'float') {
-                if (decimalsField.value) params.decimals = parseInt(decimalsField.value);
-                if (stepFloatField.value) params.step = parseFloat(stepFloatField.value);
+                if (decimalsField.value) patch.decimals = parseInt(decimalsField.value);
+                if (stepFloatField.value) patch.step = parseFloat(stepFloatField.value);
             } else if (type === 'int' && stepIntField.value) {
-                params.step = parseInt(stepIntField.value);
+                patch.step = parseInt(stepIntField.value);
             }
         } else if (type === 'str' && regexpField.value) {
-            params.regexp = regexpField.value;
+            patch.regexp = regexpField.value;
         } else if (type === 'enum') {
             const enumSource = optionsSourceField ? String(optionsSourceField.value || '').trim() : '';
-            // enum_values — статический список; при objects/class не сохраняем
             if (!enumSource && enumValuesField.value) {
                 try {
                     let enumValues;
@@ -692,195 +713,214 @@ document.addEventListener('DOMContentLoaded', function() {
                         const normalized = enumValuesField.value.replace(/(\d+):/g, '"$1":');
                         enumValues = JSON.parse(normalized);
                     }
-                    params.enum_values = enumValues;
+                    patch.enum_values = enumValues;
                 } catch (e) {
                     console.error('Invalid enum values JSON:', e);
                 }
             }
         } else if (type === 'color') {
-            if (readFormatField.value) params.read_format = readFormatField.value;
-            if (writeFormatField.value) params.write_format = writeFormatField.value;
-            if (colorTempUnitField.value) params.color_temp_unit = colorTempUnitField.value;
-            if (hueScaleField.value) params.hue_scale = parseInt(hueScaleField.value);
-            if (satScaleField.value) params.sat_scale = parseInt(satScaleField.value);
+            if (readFormatField.value) patch.read_format = readFormatField.value;
+            if (writeFormatField.value) patch.write_format = writeFormatField.value;
+            if (colorTempUnitField.value) patch.color_temp_unit = colorTempUnitField.value;
+            if (hueScaleField.value) patch.hue_scale = parseInt(hueScaleField.value);
+            if (satScaleField.value) patch.sat_scale = parseInt(satScaleField.value);
         }
 
         if (type === 'list' || type === 'enum') {
             let source = optionsSourceField ? String(optionsSourceField.value || '').trim() : '';
-            // Для enum static не используется (это enum_values)
             if (type === 'enum' && source === 'static') {
                 source = '';
             }
             if (source) {
-                params.options_source = source;
+                patch.options_source = source;
                 if (source === 'class' && optionsClassField && optionsClassField.value.trim()) {
-                    params.options_class = optionsClassField.value.trim();
+                    patch.options_class = optionsClassField.value.trim();
                 }
                 if ((source === 'objects' || source === 'class') && optionsLabelField && optionsLabelField.value) {
-                    params.options_label = optionsLabelField.value;
+                    patch.options_label = optionsLabelField.value;
                 }
                 if (source === 'property') {
                     if (optionsObjectField && optionsObjectField.value.trim()) {
-                        params.options_object = optionsObjectField.value.trim();
+                        patch.options_object = optionsObjectField.value.trim();
                     }
                     if (optionsPropertyField && optionsPropertyField.value.trim()) {
-                        params.options_property = optionsPropertyField.value.trim();
+                        patch.options_property = optionsPropertyField.value.trim();
                     }
                 }
                 if (type === 'list' && source === 'static' && optionsField && optionsField.value.trim()) {
                     try {
-                        params.options = JSON.parse(optionsField.value);
+                        patch.options = JSON.parse(optionsField.value);
                     } catch (e) {
                         console.error('Invalid options JSON:', e);
                     }
                 }
             }
         }
-        
-        // Add advanced validation parameters
+
         if (allowedValuesField.value) {
             try {
-                params.allowed_values = JSON.parse(allowedValuesField.value);
+                patch.allowed_values = JSON.parse(allowedValuesField.value);
             } catch (e) {
                 console.error('Invalid allowed_values JSON:', e);
             }
         }
-        
         if (rateLimitField.value) {
-            params.rate_limit = parseFloat(rateLimitField.value);
+            patch.rate_limit = parseFloat(rateLimitField.value);
         }
-        
         if (dependsOnField.value) {
             try {
-                params.depends_on = JSON.parse(dependsOnField.value);
+                patch.depends_on = JSON.parse(dependsOnField.value);
             } catch (e) {
                 console.error('Invalid depends_on JSON:', e);
             }
         }
-        
-        // Update hidden field
+
         // protected задаётся системой — не даём снять/выставить из UI
         try {
             const prev = JSON.parse(paramsJsonField.dataset.originalParams || paramsJsonField.value || '{}');
-            if (prev && prev.protected) params.protected = true;
-            else delete params.protected;
-        } catch (e) { delete params.protected; }
-        paramsJsonField.value = Object.keys(params).length > 0 ? JSON.stringify(params) : '';
+            if (prev && prev.protected) patch.protected = true;
+        } catch (e) { /* ignore */ }
+
+        const params = ParamsJsonEditor.mergeKnownKeys(PROP_KNOWN_KEYS, patch);
+        ParamsJsonEditor.writeParamsObject(params);
         updateParentHints();
     }
     
     function loadParamsFromJson() {
-        try {
-            if (paramsJsonField.value) {
-                const params = JSON.parse(paramsJsonField.value);
-                
-                // Load common parameters
-                if (params.icon) iconField.value = params.icon;
-                if (window.ColorPicker) {
-                    if (params.color) ColorPicker.setValue('param-color', params.color, { silent: true });
-                    else ColorPicker.clear('param-color', { silent: true });
-                }
-                if (params.sort_order !== undefined) sortOrderField.value = params.sort_order;
-                if (params.default_value !== undefined) defaultValueField.value = params.default_value;
-                if (params.read_only) readOnlyField.checked = true;
-                if (passwordField && params.password) passwordField.checked = true;
-                if (unitField && params.unit) unitField.value = params.unit;
-                if (formatField && params.format) formatField.value = params.format;
-                if (groupField && params.group) groupField.value = params.group;
-                if (multilineField && params.multiline) multilineField.value = params.multiline;
-                if (urlField && params.url) urlField.checked = true;
-                if (qrField && params.qr) qrField.checked = true;
-                if (imageField && params.image) imageField.checked = true;
-                if (advancedField && params.advanced) advancedField.checked = true;
-                if (hiddenField && params.hidden) hiddenField.checked = true;
-                
-                // Load type-specific parameters
-                if (params.min !== undefined) minField.value = params.min;
-                if (params.max !== undefined) maxField.value = params.max;
-                if (params.decimals !== undefined) decimalsField.value = params.decimals;
-                if (params.step !== undefined) {
-                    const type = typeSelect.value;
-                    if (type === 'int' && stepIntField) stepIntField.value = params.step;
-                    if (type === 'float' && stepFloatField) stepFloatField.value = params.step;
-                }
-                if (params.regexp) regexpField.value = params.regexp;
-                
-                // Load enum values from enum_values field
-                if (params.enum_values) {
-                    enumValuesField.value = JSON.stringify(params.enum_values, null, 2);
-                }
+        // Сброс UI перед применением JSON (иначе удалённые ключи остаются в полях)
+        if (iconField) iconField.value = '';
+        if (sortOrderField) sortOrderField.value = '';
+        if (defaultValueField) defaultValueField.value = '';
+        if (readOnlyField) readOnlyField.checked = false;
+        if (passwordField) passwordField.checked = false;
+        if (unitField) unitField.value = '';
+        if (formatField) formatField.value = '';
+        if (groupField) groupField.value = '';
+        if (multilineField) multilineField.value = '';
+        if (urlField) urlField.checked = false;
+        if (qrField) qrField.checked = false;
+        if (imageField) imageField.checked = false;
+        if (advancedField) advancedField.checked = false;
+        if (hiddenField) hiddenField.checked = false;
+        if (minField) minField.value = '';
+        if (maxField) maxField.value = '';
+        if (decimalsField) decimalsField.value = '';
+        if (stepIntField) stepIntField.value = '';
+        if (stepFloatField) stepFloatField.value = '';
+        if (regexpField) regexpField.value = '';
+        if (enumValuesField) enumValuesField.value = '';
+        if (optionsSourceField) optionsSourceField.value = '';
+        if (optionsClassField) optionsClassField.value = '';
+        if (optionsLabelField) optionsLabelField.value = '';
+        if (optionsObjectField) optionsObjectField.value = '';
+        if (optionsPropertyField) optionsPropertyField.value = '';
+        if (optionsField) optionsField.value = '';
+        if (allowedValuesField) allowedValuesField.value = '';
+        if (rateLimitField) rateLimitField.value = '';
+        if (dependsOnField) dependsOnField.value = '';
+        if (readFormatField) readFormatField.value = '';
+        if (writeFormatField) writeFormatField.value = '';
+        if (colorTempUnitField) colorTempUnitField.value = '';
+        if (hueScaleField) hueScaleField.value = '';
+        if (satScaleField) satScaleField.value = '';
+        if (window.ColorPicker) ColorPicker.clear('param-color', { silent: true });
 
-                if (params.options_source && optionsSourceField) {
-                    // enum + static → сводим к enum_values (без дубля)
-                    if (typeSelect.value === 'enum' && params.options_source === 'static') {
-                        optionsSourceField.value = '';
-                        if (!params.enum_values && params.options && enumValuesField) {
-                            const migrated = {};
-                            if (Array.isArray(params.options)) {
-                                params.options.forEach(function(item) {
-                                    if (item && typeof item === 'object' && item.value !== undefined) {
-                                        migrated[String(item.value)] = String(item.label != null ? item.label : item.value);
-                                    } else {
-                                        migrated[String(item)] = String(item);
-                                    }
-                                });
-                            } else if (typeof params.options === 'object') {
-                                Object.keys(params.options).forEach(function(k) {
-                                    migrated[String(k)] = String(params.options[k]);
-                                });
-                            }
-                            if (Object.keys(migrated).length) {
-                                enumValuesField.value = JSON.stringify(migrated, null, 2);
-                            }
-                        }
-                    } else {
-                        optionsSourceField.value = params.options_source;
-                    }
-                }
-                if (params.options_class && optionsClassField) {
-                    optionsClassField.value = params.options_class;
-                }
-                if (params.options_label && optionsLabelField) {
-                    optionsLabelField.value = params.options_label;
-                }
-                if (params.options_object && optionsObjectField) {
-                    optionsObjectField.value = params.options_object;
-                }
-                if (params.options_property && optionsPropertyField) {
-                    optionsPropertyField.value = params.options_property;
-                }
-                if (params.options && optionsField && typeSelect.value === 'list') {
-                    optionsField.value = JSON.stringify(params.options, null, 2);
-                }
+        try {
+            if (!paramsJsonField || !paramsJsonField.value) {
                 syncOptionsSourceOptionsForType(typeSelect.value);
                 toggleOptionsSourceFields();
+                return;
+            }
+            const params = JSON.parse(paramsJsonField.value);
 
-                if (params.read_format) {
-                    readFormatField.value = params.read_format;
+            if (params.icon) iconField.value = params.icon;
+            if (window.ColorPicker) {
+                if (params.color) ColorPicker.setValue('param-color', params.color, { silent: true });
+            }
+            if (params.sort_order !== undefined) sortOrderField.value = params.sort_order;
+            if (params.default_value !== undefined) defaultValueField.value = params.default_value;
+            if (params.read_only) readOnlyField.checked = true;
+            if (passwordField && params.password) passwordField.checked = true;
+            if (unitField && params.unit) unitField.value = params.unit;
+            if (formatField && params.format) formatField.value = params.format;
+            if (groupField && params.group) groupField.value = params.group;
+            if (multilineField && params.multiline) multilineField.value = params.multiline;
+            if (urlField && params.url) urlField.checked = true;
+            if (qrField && params.qr) qrField.checked = true;
+            if (imageField && params.image) imageField.checked = true;
+            if (advancedField && params.advanced) advancedField.checked = true;
+            if (hiddenField && params.hidden) hiddenField.checked = true;
+
+            if (params.min !== undefined) minField.value = params.min;
+            if (params.max !== undefined) maxField.value = params.max;
+            if (params.decimals !== undefined) decimalsField.value = params.decimals;
+            if (params.step !== undefined) {
+                const type = typeSelect.value;
+                if (type === 'int' && stepIntField) stepIntField.value = params.step;
+                if (type === 'float' && stepFloatField) stepFloatField.value = params.step;
+            }
+            if (params.regexp) regexpField.value = params.regexp;
+
+            if (params.enum_values) {
+                enumValuesField.value = JSON.stringify(params.enum_values, null, 2);
+            }
+
+            if (params.options_source && optionsSourceField) {
+                if (typeSelect.value === 'enum' && params.options_source === 'static') {
+                    optionsSourceField.value = '';
+                    if (!params.enum_values && params.options && enumValuesField) {
+                        const migrated = {};
+                        if (Array.isArray(params.options)) {
+                            params.options.forEach(function(item) {
+                                if (item && typeof item === 'object' && item.value !== undefined) {
+                                    migrated[String(item.value)] = String(item.label != null ? item.label : item.value);
+                                } else {
+                                    migrated[String(item)] = String(item);
+                                }
+                            });
+                        } else if (typeof params.options === 'object') {
+                            Object.keys(params.options).forEach(function(k) {
+                                migrated[String(k)] = String(params.options[k]);
+                            });
+                        }
+                        if (Object.keys(migrated).length) {
+                            enumValuesField.value = JSON.stringify(migrated, null, 2);
+                        }
+                    }
+                } else {
+                    optionsSourceField.value = params.options_source;
                 }
-                if (params.write_format) {
-                    writeFormatField.value = params.write_format;
-                }
-                if (params.color_temp_unit) {
-                    colorTempUnitField.value = params.color_temp_unit;
-                }
-                if (params.hue_scale !== undefined) {
-                    hueScaleField.value = String(params.hue_scale);
-                }
-                if (params.sat_scale !== undefined) {
-                    satScaleField.value = String(params.sat_scale);
-                }
-                
-                // Load advanced validation parameters
-                if (params.allowed_values) {
-                    allowedValuesField.value = JSON.stringify(params.allowed_values, null, 2);
-                }
-                if (params.rate_limit !== undefined) {
-                    rateLimitField.value = params.rate_limit;
-                }
-                if (params.depends_on) {
-                    dependsOnField.value = JSON.stringify(params.depends_on, null, 2);
-                }
+            }
+            if (params.options_class && optionsClassField) {
+                optionsClassField.value = params.options_class;
+            }
+            if (params.options_label && optionsLabelField) {
+                optionsLabelField.value = params.options_label;
+            }
+            if (params.options_object && optionsObjectField) {
+                optionsObjectField.value = params.options_object;
+            }
+            if (params.options_property && optionsPropertyField) {
+                optionsPropertyField.value = params.options_property;
+            }
+            if (params.options && optionsField && typeSelect.value === 'list') {
+                optionsField.value = JSON.stringify(params.options, null, 2);
+            }
+            syncOptionsSourceOptionsForType(typeSelect.value);
+            toggleOptionsSourceFields();
+
+            if (params.read_format) readFormatField.value = params.read_format;
+            if (params.write_format) writeFormatField.value = params.write_format;
+            if (params.color_temp_unit) colorTempUnitField.value = params.color_temp_unit;
+            if (params.hue_scale !== undefined) hueScaleField.value = String(params.hue_scale);
+            if (params.sat_scale !== undefined) satScaleField.value = String(params.sat_scale);
+
+            if (params.allowed_values) {
+                allowedValuesField.value = JSON.stringify(params.allowed_values, null, 2);
+            }
+            if (params.rate_limit !== undefined) rateLimitField.value = params.rate_limit;
+            if (params.depends_on) {
+                dependsOnField.value = JSON.stringify(params.depends_on, null, 2);
             }
         } catch (e) {
             console.error('Error loading params:', e);
@@ -935,10 +975,15 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
     
-    // Build JSON before form submit
-    document.querySelector('form').addEventListener('submit', function(e) {
-        buildParamsJson();
-        updateParentHints();
+    ParamsJsonEditor._propTabs = ParamsJsonEditor.wireFormTabs({
+        form: document.querySelector('form.objects-property-page'),
+        paramsTabBtnId: 'prop-tab-params-btn',
+        buildFromUi: buildParamsJson,
+        loadToUi: function() {
+            loadParamsFromJson();
+            updateParentHints();
+        },
+        invalidMessage: {{ _('Invalid JSON format')|tojson }}
     });
 });
 </script>

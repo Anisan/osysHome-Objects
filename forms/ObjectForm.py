@@ -11,7 +11,7 @@ from app.core.lib.common import getJobs
 from app.core.utilities.json_encoding import CustomJSONEncoder
 from app.core.models.Clasess import Class, Object, Property, Method, Value
 from app.core.main.ObjectsStorage import objects_storage
-from plugins.Objects.forms.utils import no_spaces_or_dots, getPropertiesParents, getMethodsParents, get_class_hierarchy, checkPermission, getClassId, getObjectId, normalize_call_parent
+from plugins.Objects.forms.utils import no_spaces_or_dots, getPropertiesParents, getMethodsParents, get_class_hierarchy, checkPermission, getClassId, getObjectId, normalize_call_parent, sort_by_group_and_order
 from app.core.lib.object_tree import invalidate_objects_tree_cache
 from app.database import db
 from app.core.lib.object_db import delete_object_from_db
@@ -194,15 +194,8 @@ def _load_object_properties_and_methods(item, object_id, dict_classes):
         method['advanced'] = bool(params.get('advanced', False))
         method['hidden'] = bool(params.get('hidden', False))
 
-    # Сортировка: обычные → advanced; внутри — group, sort_order, исходный порядок
-    methods.sort(
-        key=lambda m: (
-            1 if m.get('advanced') else 0,
-            m.get('group') or '',
-            m['sort_order'] if m.get('sort_order') is not None else 10**9,
-            m.get('_idx', 0),
-        )
-    )
+    # Сортировка: группы по min(sort_order), без разбиения advanced/hidden
+    sort_by_group_and_order(methods)
 
     # Обогащаем свойства метаданными и считаем порядок сортировки
     for idx, property in enumerate(properties):
@@ -251,15 +244,8 @@ def _load_object_properties_and_methods(item, object_id, dict_classes):
         if not has_explicit_value and 'default_value' in params:
             property['value'] = params['default_value']
 
-    # Сортировка: обычные → advanced; внутри — group, sort_order, исходный порядок
-    properties.sort(
-        key=lambda p: (
-            1 if p.get('advanced') else 0,
-            p.get('group') or '',
-            p['sort_order'] if p.get('sort_order') is not None else 10**9,
-            p.get('_idx', 0),
-        )
-    )
+    # Сортировка: группы по min(sort_order), без разбиения advanced/hidden
+    sort_by_group_and_order(properties)
     
     return properties, methods
 

@@ -231,7 +231,7 @@
 </script>
 <div class="tab-content" id="myTabContent">
     <div class="tab-pane fade {% if tab == ''%}show active{%endif%}" id="general" role="tabpanel" aria-labelledby="general-tab">
-        <form method="POST" id="object-general-form" onsubmit="if (window.buildObjectParamsJson) buildObjectParamsJson();">
+        <form method="POST" id="object-general-form">
         <!-- Поля формы -->
         {{ form.hidden_tag() }}
         <ul class="nav nav-tabs" id="objectFormTabs" role="tablist">
@@ -240,6 +240,9 @@
             </li>
             <li class="nav-item" role="presentation">
                 <a class="nav-link tab-button" id="obj-tab-display-btn" data-bs-toggle="tab" href="#obj-tab-display" role="tab" aria-controls="obj-tab-display" aria-selected="false">{{ _('Display') }}</a>
+            </li>
+            <li class="nav-item" role="presentation">
+                <a class="nav-link tab-button" id="obj-tab-params-btn" data-bs-toggle="tab" href="#obj-tab-params" role="tab" aria-controls="obj-tab-params" aria-selected="false">{{ _('Parameters (JSON)') }}</a>
             </li>
         </ul>
         <div class="tab-content mt-3" id="objectFormTabContent">
@@ -284,8 +287,11 @@
                     </div>
                 </div>
             </div>
+            <div class="tab-pane fade" id="obj-tab-params" role="tabpanel" aria-labelledby="obj-tab-params-btn" tabindex="0">
+                <p class="text-muted small mb-3">{{ _('Enter valid JSON format') }}</p>
+                {{ render_editor(form.params, 'json') }}
+            </div>
         </div>
-        <textarea name="params" id="params-json" style="display: none;">{{ params_json }}</textarea>
         <!-- Кнопка отправки формы -->
         <div class="mt-3">
             <button type="submit" class="btn btn-primary"><i class="fas fa-check me-2"></i>{{ _('Submit')}}</button>
@@ -295,41 +301,49 @@
         {{ icon_picker_modal() }}
         {{ icon_picker_assets() }}
         {{ color_picker_assets() }}
+        <script src="{{ url_for('Objects.static', filename='js/params-json-editor.js') }}?v=2"></script>
         <script>
         document.addEventListener('DOMContentLoaded', function() {
-            const paramsJsonField = document.getElementById('params-json');
             const iconField = document.getElementById('param-icon');
             const advancedField = document.getElementById('param-advanced');
             const hiddenField = document.getElementById('param-hidden');
+            const KNOWN_KEYS = ['icon', 'color', 'advanced', 'hidden'];
+            const formEl = document.getElementById('object-general-form');
 
             function buildObjectParamsJson() {
-                const params = {};
-                if (iconField && iconField.value) params.icon = iconField.value;
+                if (ParamsJsonEditor._objectTabs && ParamsJsonEditor._objectTabs.isParamsTabActive()) {
+                    return;
+                }
+                const patch = {};
+                if (iconField && iconField.value) patch.icon = iconField.value;
                 if (window.ColorPicker) {
                     const color = ColorPicker.getValue('param-color');
-                    if (color) params.color = color;
+                    if (color) patch.color = color;
                 }
-                if (advancedField && advancedField.checked) params.advanced = true;
-                if (hiddenField && hiddenField.checked) params.hidden = true;
-                if (paramsJsonField) {
-                    paramsJsonField.value = Object.keys(params).length > 0 ? JSON.stringify(params) : '';
-                }
+                if (advancedField && advancedField.checked) patch.advanced = true;
+                if (hiddenField && hiddenField.checked) patch.hidden = true;
+                const params = ParamsJsonEditor.mergeKnownKeys(KNOWN_KEYS, patch);
+                ParamsJsonEditor.writeParamsObject(params);
             }
 
             function loadParamsFromJson() {
-                if (!paramsJsonField || !paramsJsonField.value) {
+                const field = ParamsJsonEditor.getField();
+                if (!field || !field.value) {
+                    if (iconField) iconField.value = '';
+                    if (advancedField) advancedField.checked = false;
+                    if (hiddenField) hiddenField.checked = false;
                     if (window.ColorPicker) ColorPicker.clear('param-color', { silent: true });
                     return;
                 }
                 try {
-                    const params = JSON.parse(paramsJsonField.value);
-                    if (iconField && params.icon) iconField.value = params.icon;
+                    const params = ParamsJsonEditor.parseObject(field.value);
+                    if (iconField) iconField.value = params.icon || '';
                     if (window.ColorPicker) {
                         if (params.color) ColorPicker.setValue('param-color', params.color, { silent: true });
                         else ColorPicker.clear('param-color', { silent: true });
                     }
-                    if (advancedField && params.advanced) advancedField.checked = true;
-                    if (hiddenField && params.hidden) hiddenField.checked = true;
+                    if (advancedField) advancedField.checked = !!params.advanced;
+                    if (hiddenField) hiddenField.checked = !!params.hidden;
                 } catch (e) {
                     console.error('Error loading object params:', e);
                     if (window.ColorPicker) ColorPicker.clear('param-color', { silent: true });
@@ -338,6 +352,13 @@
 
             window.buildObjectParamsJson = buildObjectParamsJson;
             loadParamsFromJson();
+            ParamsJsonEditor._objectTabs = ParamsJsonEditor.wireFormTabs({
+                form: formEl,
+                paramsTabBtnId: 'obj-tab-params-btn',
+                buildFromUi: buildObjectParamsJson,
+                loadToUi: loadParamsFromJson,
+                invalidMessage: {{ _('Invalid JSON format')|tojson }}
+            });
             if (window.IconPicker) {
                 IconPicker.register('param-icon', { onChange: buildObjectParamsJson });
             }
@@ -381,7 +402,7 @@
                     {% set is_advanced = property.params.get('advanced') or property.advanced %}
                     {% set is_hidden = property.params.get('hidden') or property.hidden %}
                     {% if prop_group and prop_group != ns_props.prev_group %}
-                    <tr class="property-group-header{% if is_advanced %} property-row-advanced{% endif %}{% if is_hidden %} property-row-hidden{% endif %}">
+                    <tr class="property-group-header{% if property._group_all_advanced %} property-row-advanced{% endif %}{% if property._group_all_hidden %} property-row-hidden{% endif %}">
                         <td colspan="{{ ns_props.col_count }}" class="fw-semibold py-1">
                             <i class="fas fa-folder me-1" aria-hidden="true"></i>{{ prop_group }}
                         </td>
@@ -732,7 +753,7 @@
                     {% set is_advanced = method.params.get('advanced') or method.advanced %}
                     {% set is_hidden = method.params.get('hidden') or method.hidden %}
                     {% if method_group and method_group != ns_methods.prev_group %}
-                    <tr class="property-group-header{% if is_advanced %} property-row-advanced{% endif %}{% if is_hidden %} property-row-hidden{% endif %}">
+                    <tr class="property-group-header{% if method._group_all_advanced %} property-row-advanced{% endif %}{% if method._group_all_hidden %} property-row-hidden{% endif %}">
                         <td colspan="{{ ns_methods.col_count }}" class="fw-semibold py-1 text-start">
                             <i class="fas fa-folder me-1" aria-hidden="true"></i>{{ method_group }}
                         </td>
@@ -879,7 +900,7 @@
                     {% set is_advanced = method.params.get('advanced') or method.advanced %}
                     {% set is_hidden = method.params.get('hidden') or method.hidden %}
                     {% if method_group and method_group != ns_methods.prev_group %}
-                    <tr class="property-group-header{% if is_advanced %} property-row-advanced{% endif %}{% if is_hidden %} property-row-hidden{% endif %}">
+                    <tr class="property-group-header{% if method._group_all_advanced %} property-row-advanced{% endif %}{% if method._group_all_hidden %} property-row-hidden{% endif %}">
                         <td colspan="{{ ns_methods.col_count }}" class="fw-semibold py-1 text-start">
                             <i class="fas fa-folder me-1" aria-hidden="true"></i>{{ method_group }}
                         </td>
@@ -1988,21 +2009,46 @@
         }
     }
 
-    function toggleTableFilterClass(tableId, className, btnId, iconShow, labelShow, iconHide, labelHide) {
+    var FILTER_STORAGE = {
+        propsAdvanced: 'objectsShowAdvancedProperties',
+        propsHidden: 'objectsShowHiddenProperties',
+        methodsAdvanced: 'objectsShowAdvancedMethods',
+        methodsHidden: 'objectsShowHiddenMethods'
+    };
+
+    function setTableFilterClass(tableId, className, btnId, enabled, iconShow, labelShow, iconHide, labelHide) {
         var table = document.getElementById(tableId);
         var btn = document.getElementById(btnId);
         if (!table || !btn) {
             return;
         }
-        var next = !table.classList.contains(className);
-        table.classList.toggle(className, next);
-        btn.setAttribute('aria-expanded', next ? 'true' : 'false');
-        btn.classList.toggle('active', next);
-        btn.title = next ? labelHide : labelShow;
+        table.classList.toggle(className, enabled);
+        btn.setAttribute('aria-expanded', enabled ? 'true' : 'false');
+        btn.classList.toggle('active', enabled);
+        btn.title = enabled ? labelHide : labelShow;
         var icon = btn.querySelector('i');
         if (icon) {
-            icon.className = 'fas ' + (next ? iconHide : iconShow);
+            icon.className = 'fas ' + (enabled ? iconHide : iconShow);
         }
+    }
+
+    function toggleTableFilterClass(tableId, className, btnId, iconShow, labelShow, iconHide, labelHide, storageKey) {
+        var table = document.getElementById(tableId);
+        if (!table) {
+            return;
+        }
+        var next = !table.classList.contains(className);
+        setTableFilterClass(tableId, className, btnId, next, iconShow, labelShow, iconHide, labelHide);
+        if (storageKey && typeof Storage !== 'undefined') {
+            localStorage.setItem(storageKey, next ? '1' : '0');
+        }
+    }
+
+    function restoreTableFilterClass(tableId, className, btnId, iconShow, labelShow, iconHide, labelHide, storageKey) {
+        if (typeof Storage === 'undefined' || localStorage.getItem(storageKey) !== '1') {
+            return;
+        }
+        setTableFilterClass(tableId, className, btnId, true, iconShow, labelShow, iconHide, labelHide);
     }
 
     function toggleAdvancedProperties() {
@@ -2011,7 +2057,8 @@
             'show-advanced',
             'toggleAdvancedPropertiesBtn',
             'fa-layer-group', '{{ _("Show advanced") }}',
-            'fa-layer-group', '{{ _("Hide advanced") }}'
+            'fa-layer-group', '{{ _("Hide advanced") }}',
+            FILTER_STORAGE.propsAdvanced
         );
     }
 
@@ -2021,7 +2068,8 @@
             'show-hidden',
             'toggleHiddenPropertiesBtn',
             'fa-eye-slash', '{{ _("Show hidden") }}',
-            'fa-eye', '{{ _("Hide hidden") }}'
+            'fa-eye', '{{ _("Hide hidden") }}',
+            FILTER_STORAGE.propsHidden
         );
     }
 
@@ -2031,7 +2079,8 @@
             'show-advanced',
             'toggleAdvancedMethodsBtn',
             'fa-layer-group', '{{ _("Show advanced") }}',
-            'fa-layer-group', '{{ _("Hide advanced") }}'
+            'fa-layer-group', '{{ _("Hide advanced") }}',
+            FILTER_STORAGE.methodsAdvanced
         );
     }
 
@@ -2041,7 +2090,43 @@
             'show-hidden',
             'toggleHiddenMethodsBtn',
             'fa-eye-slash', '{{ _("Show hidden") }}',
-            'fa-eye', '{{ _("Hide hidden") }}'
+            'fa-eye', '{{ _("Hide hidden") }}',
+            FILTER_STORAGE.methodsHidden
+        );
+    }
+
+    function restorePropertyMethodFilters() {
+        restoreTableFilterClass(
+            'objectPropertiesTable',
+            'show-advanced',
+            'toggleAdvancedPropertiesBtn',
+            'fa-layer-group', '{{ _("Show advanced") }}',
+            'fa-layer-group', '{{ _("Hide advanced") }}',
+            FILTER_STORAGE.propsAdvanced
+        );
+        restoreTableFilterClass(
+            'objectPropertiesTable',
+            'show-hidden',
+            'toggleHiddenPropertiesBtn',
+            'fa-eye-slash', '{{ _("Show hidden") }}',
+            'fa-eye', '{{ _("Hide hidden") }}',
+            FILTER_STORAGE.propsHidden
+        );
+        restoreTableFilterClass(
+            'objectMethodsTable',
+            'show-advanced',
+            'toggleAdvancedMethodsBtn',
+            'fa-layer-group', '{{ _("Show advanced") }}',
+            'fa-layer-group', '{{ _("Hide advanced") }}',
+            FILTER_STORAGE.methodsAdvanced
+        );
+        restoreTableFilterClass(
+            'objectMethodsTable',
+            'show-hidden',
+            'toggleHiddenMethodsBtn',
+            'fa-eye-slash', '{{ _("Show hidden") }}',
+            'fa-eye', '{{ _("Hide hidden") }}',
+            FILTER_STORAGE.methodsHidden
         );
     }
 
@@ -2823,6 +2908,7 @@
         if (hiddenMethodsBtn) {
             hiddenMethodsBtn.addEventListener('click', toggleHiddenMethods);
         }
+        restorePropertyMethodFilters();
 
         // realtime для format=relative (.time-component)
         if (typeof updateAllTimeComponents === 'function') {
@@ -3865,7 +3951,7 @@
             
             // Отключить кнопку сохранения
             this.disabled = true;
-            this.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>{{ _("Saving")}}...';
+            this.innerHTML = '<i class="fas fa-circle-notch fa-spin me-2"></i>{{ _("Saving")}}...';
             
             // Отправляем новое значение через WebSocket,
             // ждём события propertyChanged, которое решит — закрывать окно или показать ошибку.
